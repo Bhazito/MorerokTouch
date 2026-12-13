@@ -13,6 +13,7 @@
 #include "keymap.h"
 #include "modorder.h"
 #include "net/net.h"
+#include "touch/touch_imgui.h"  // (this fork: touch controls)
 #include "imgui_internal.h"
 #include <SDL3/SDL.h>
 #include <algorithm>
@@ -2932,6 +2933,8 @@ std::vector<Row> main_rows() {
         add_bool(r, "mouse.input", "Mouse input", &c.mouse_input, ini("MouseInput"));
         action(r, "keybinds", tr("Keybinds"), []() { push(View::Keybinds, "bind.0"); });
         r.back().help = tr("The keys and mouse buttons for the Switch controller's buttons, for moving and for the item bar, and the chat key.");
+        action(r, "touch", tr("Touch controls..."), []() { touch_imgui_open(); });  // (this fork: docs/FORK.md)
+        r.back().help = tr("The on-screen buttons for a touch screen: skin and colours, layout and behaviour. The window opens beside the controls so you can see what changes.");
         action(r, "actions", tr("Game actions"), []() { push(View::Actions, "act.enable"); });
         r.back().help = tr("Rebind the game itself: every action of a hunt, of the town and of the menus on the controller button, key or mouse button you choose, also per weapon, with the controller or the keyboard drawn beside the list. The keys for moving, the item bar and chat are there too (Keys). Off by default.");
         add_bool(r, "menu.chord", "Plus + Minus opens this menu", &c.menu_chord, ini("MenuChord"));

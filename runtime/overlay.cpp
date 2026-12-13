@@ -70,6 +70,7 @@ extern "C" {
 #include "hle/chat.h"
 #include "settings_locale.h"
 #include "settings_panel.h"
+#include "touch/touch_imgui.h"  // (this fork: touch controls)
 
 extern "C" volatile uint64_t g_present_count;  // (runtime/rt.h: frames the game presented)
 
@@ -1156,7 +1157,8 @@ void overlay_frame(void *cpu) {
     bool hdr_stats = false;
 #endif
     bool paused = pause_held();
-    if (!open && !free_render && !notice && !chat && !fps && !loading && !hdr_stats && !paused) {  // (nothing to draw)
+    bool touch_ui = touch_imgui_wants_frame();  // (this fork: touch controls)
+    if (!open && !free_render && !notice && !chat && !fps && !loading && !hdr_stats && !paused && !touch_ui) {  // (nothing to draw)
         std::lock_guard<std::mutex> l(g_snap_lock);
         if (g_snap.Valid) snap_clear();
         apply_input(io);  // (keep the queue short)
@@ -1182,6 +1184,7 @@ void overlay_frame(void *cpu) {
     bool under = g_forge_over;  // (the settings wait under Forge's menu: neither drawn nor given input)
     if (!under) settings_panel_before_frame(g_settings_open);
     ImGui::NewFrame();
+    touch_imgui_frame((float)w, (float)h, settings_panel_language());  // (this fork: touch controls, docs/FORK.md)
     if (!under) {
         bool settings = g_settings_open;
         settings_panel(&settings);

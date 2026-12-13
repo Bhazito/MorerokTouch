@@ -47,6 +47,7 @@
 #include "settings_panel.h"
 #include "rt.h"
 #include "textinput.h"
+#include "touch/touch_hook.h"  // (this fork: touch controls)
 
 #define B(x) (1ull << (x))
 
@@ -1106,6 +1107,7 @@ static bool touch_mouse(const SDL_Event *e) {
     return e->type == SDL_EVENT_MOUSE_MOTION && e->motion.which == SDL_TOUCH_MOUSEID;
 }
 void host_input_event(const SDL_Event *e) {
+    if (touch_hook_event(e)) return;  // (this fork: a finger on the touch controls, docs/FORK.md)
     bool touch = touch_mouse(e), mouse_on = config_live_mouse_input();
     if (e->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
         pad_pressed(e->gbutton.which);
@@ -1783,6 +1785,11 @@ void host_input_update(void) {
         script_b |= b & ~untouched;  // (its presses have no key behind them: the actions take them as scripted input)
     }
 #endif
+    {   // (this fork: the touch controls' buttons, left stick and camera, docs/FORK.md)
+        uint64_t untouched = b;
+        touch_hook_update(menu || menu_ptr || (typing && !chat_active()), &b, &lx, &ly, &rx, &ry);
+        script_b |= b & ~untouched;
+    }
     act_update(b, script_b, menu || (typing && !chat_active()));
     input_set(b, clamp_axis(lx), clamp_axis(ly), clamp_axis(rx), clamp_axis(ry));
 }
