@@ -77,6 +77,9 @@ jobs:
           set -e
           mkdir -p build-android/lib/arm64-v8a
           unzip -j official/Android-MHGURecomp.*.apk lib/arm64-v8a/libmhgugame.so -d build-android/lib/arm64-v8a
+          # (make has a rule for this file, built from the game's generated sources, which are not here: newer than any
+          # object it could be compared with, it is left alone)
+          touch -d '+1 day' build-android/lib/arm64-v8a/libmhgugame.so
           ls -l build-android/lib/arm64-v8a
 
       - name: Signing key
