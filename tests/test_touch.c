@@ -471,6 +471,87 @@ static void test_active(void) {
     touch_ui_free(t);
 }
 
+// ---- the settings menu: a few buttons, the rest of the screen is the menu's pointer's
+
+static void check_menu_layout(int w, int h, float size, bool lefty) {
+    TouchUi *t = mkwh(w, h);
+    touch_ui_prefs(t)->left_handed = lefty;
+    touch_ui_skin(t)->size = size;
+    touch_ui_set_menu(t, true);
+    CHECK(touch_ui_menu(t));
+    CHECK(touch_ui_count(t) == 12);
+    for (int i = 0; i < touch_ui_count(t); i++) {
+        const TouchCtl *c = touch_ui_control(t, i);
+        bool inside = c->x - c->w / 2 >= -0.5f && c->x + c->w / 2 <= w + 0.5f && c->y - c->h / 2 >= -0.5f && c->y + c->h / 2 <= h + 0.5f;
+        if (!inside) printf("  menu: off screen: ctl %d at %dx%d size %.1f\n", c->id, w, h, size);
+        CHECK(inside);
+        for (int j = i + 1; j < touch_ui_count(t); j++) {
+            const TouchCtl *d = touch_ui_control(t, j);
+            if (overlap(c, d)) printf("  menu: overlap: ctl %d and %d at %dx%d size %.1f\n", c->id, d->id, w, h, size);
+            CHECK(!overlap(c, d));
+        }
+    }
+    touch_ui_free(t);
+}
+
+static void test_menu(void) {
+    int shapes[][2] = {{1280, 720}, {1600, 720}, {960, 720}, {2400, 1080}, {1680, 720}, {2400, 1080}};
+    for (unsigned s = 0; s < sizeof shapes / sizeof *shapes; s++)
+        for (int lefty = 0; lefty < 2; lefty++) {
+            check_menu_layout(shapes[s][0], shapes[s][1], 0.7f, lefty);
+            check_menu_layout(shapes[s][0], shapes[s][1], 1.0f, lefty);
+            check_menu_layout(shapes[s][0], shapes[s][1], 1.2f, lefty);
+        }
+
+    TouchUi *t = mkwh(1600, 720);
+    TouchPrefs *p = touch_ui_prefs(t);
+    p->hold = 1u << TID_A;       // (a hold-toggle of the hunt: not in the menu)
+    p->hidden = 1u << TID_B;     // (hidden in the hunt: shown in the menu)
+    const TouchCtl *a0 = get(t, TID_A);
+    float ax = a0->x, ay = a0->y;
+    touch_ui_set_menu(t, true);
+    CHECK(get(t, TID_B) != NULL);
+    CHECK(get(t, TID_STICK) == NULL && get(t, TID_GEAR) == NULL && get(t, TID_ZL) == NULL);
+    const TouchCtl *a = get(t, TID_A), *dp = get(t, TID_DUP), *dn = get(t, TID_DDOWN);
+    CHECK(dp->y < dn->y);
+    float cx = a->x, cy = a->y;
+    CHECK(touch_ui_finger(t, TEV_DOWN, 1, cx / W_, cy / H_, 1000));
+    TouchOut o = poll(t, 2000);
+    CHECK(o.buttons == (1ull << 0));
+    CHECK(touch_ui_finger(t, TEV_UP, 1, cx / W_, cy / H_, 3000));
+    o = poll(t, 4000);
+    CHECK(o.buttons == 0);   // (no hold-toggle: the finger's up lets it go)
+    // empty ground: the menu's pointer's
+    CHECK(!touch_ui_finger(t, TEV_DOWN, 2, 0.5f, 0.4f, 5000));
+    CHECK(!touch_ui_finger(t, TEV_MOVE, 2, 0.55f, 0.4f, 5500));
+    CHECK(!touch_ui_finger(t, TEV_UP, 2, 0.55f, 0.4f, 6000));
+    o = poll(t, 7000);
+    CHECK(o.buttons == 0 && o.lx == 0 && o.ly == 0 && o.cam_dx == 0 && o.cam_dy == 0 && o.item_steps == 0);
+    // held long on empty ground: no hiding in the menu
+    CHECK(!touch_ui_finger(t, TEV_DOWN, 3, 0.5f, 0.4f, 8000));
+    o = poll(t, 8000 + 2000000000ull);
+    CHECK(!touch_ui_hidden(t));
+    CHECK(!touch_ui_finger(t, TEV_UP, 3, 0.5f, 0.4f, 8000 + 2000000000ull));
+    // Plus and Minus, and the d-pad's right, together
+    const TouchCtl *pl = get(t, TID_PLUS), *dr = get(t, TID_DRIGHT);
+    float plx = pl->x, ply = pl->y, drx = dr->x, dry = dr->y;
+    touch_ui_finger(t, TEV_DOWN, 4, plx / W_, ply / H_, 9e9);
+    touch_ui_finger(t, TEV_DOWN, 5, drx / W_, dry / H_, 9e9);
+    o = poll(t, 9e9 + 1000);
+    CHECK(o.buttons == ((1ull << 10) | (1ull << 14)));
+    touch_ui_finger(t, TEV_UP, 4, plx / W_, ply / H_, 9e9 + 2000);
+    touch_ui_finger(t, TEV_UP, 5, drx / W_, dry / H_, 9e9 + 2000);
+    // back to the hunt: its layout and its prefs as they were
+    touch_ui_set_menu(t, false);
+    CHECK(!touch_ui_menu(t));
+    a = get(t, TID_A);
+    CHECK(a && fabsf(a->x - ax) < 0.01f && fabsf(a->y - ay) < 0.01f);
+    CHECK(get(t, TID_B) == NULL && get(t, TID_STICK) != NULL);
+    CHECK(p->hold == (1u << TID_A) && p->hidden == (1u << TID_B));
+    for (int i = 0; i < TID_COUNT; i++) CHECK(p->ox[i] == 0.0f && p->sc[i] == 1.0f);
+    touch_ui_free(t);
+}
+
 static void test_ini(void) {
     TouchUi *t = mkwh(1600, 720);
     TouchPrefs *p = touch_ui_prefs(t);
@@ -600,6 +681,7 @@ int main(int argc, char **argv) {
     test_editor();
     test_disabled_and_hidden_ids();
     test_active();
+    test_menu();
     test_ini();
     if (argc > 2 && !strcmp(argv[1], "--svg")) {
         for (int i = 0; i < TOUCH_PRESETS; i++) {

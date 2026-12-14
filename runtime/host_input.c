@@ -1733,6 +1733,11 @@ void host_input_update(void) {
         if (!(b & (B(BTN_PLUS) | B(BTN_MINUS)))) settings_chord = false;
         b &= ~(B(BTN_PLUS) | B(BTN_MINUS));
     }
+    {   // (this fork: the touch controls' buttons, left stick and camera - and in the settings menu its few buttons: docs/FORK.md)
+        uint64_t untouched = b;
+        touch_hook_update(menu_ptr || (typing && !chat_active()), &b, &lx, &ly, &rx, &ry);
+        script_b |= b & ~untouched;
+    }
     static bool menu, menu_face_release;
     if (overlay_menu_open() != menu) {
         if (menu) menu_face_release = true;
@@ -1785,11 +1790,6 @@ void host_input_update(void) {
         script_b |= b & ~untouched;  // (its presses have no key behind them: the actions take them as scripted input)
     }
 #endif
-    {   // (this fork: the touch controls' buttons, left stick and camera, docs/FORK.md)
-        uint64_t untouched = b;
-        touch_hook_update(menu || menu_ptr || (typing && !chat_active()), &b, &lx, &ly, &rx, &ry);
-        script_b |= b & ~untouched;
-    }
     act_update(b, script_b, menu || (typing && !chat_active()));
     input_set(b, clamp_axis(lx), clamp_axis(ly), clamp_axis(rx), clamp_axis(ry));
 }

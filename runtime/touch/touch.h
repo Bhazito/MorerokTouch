@@ -85,6 +85,10 @@ void touch_ui_reset(TouchUi *t);
 // The port says whether the controls are in play (no menu open, touch the last input): false lets every finger go.
 void touch_ui_set_active(TouchUi *t, bool active);
 bool touch_ui_active(const TouchUi *t);
+// The settings menu is open: only its buttons are shown (the d-pad, A B X Y, L R, Plus and Minus, in places of their own);
+// a finger on one presses it, a finger anywhere else is left to the menu's pointer (touch_ui_finger returns false).
+void touch_ui_set_menu(TouchUi *t, bool menu);
+bool touch_ui_menu(const TouchUi *t);
 // The camera's turn so far, taken at once (the port feeds it to the mouse look); a poll gives the rest.
 void touch_ui_take_camera(TouchUi *t, float *dx, float *dy);
 

@@ -42,7 +42,7 @@ struct TouchUi {
     float kx, ky;            // the thumb on the stick
     Finger f[MAX_FINGERS];
     bool down[TID_COUNT], was[TID_COUNT], latched[TID_COUNT];
-    bool locked, arming, hidden, active;
+    bool locked, arming, hidden, active, menu;  // menu: the settings menu is open: the few buttons it takes
     float cam_dx, cam_dy;
     int item_steps, haptics;
     bool open_settings;
@@ -74,6 +74,13 @@ TouchUi *touch_ui_new(void) {
     return t;
 }
 void touch_ui_free(TouchUi *t) { free(t); }
+void touch_ui_set_menu(TouchUi *t, bool menu) {
+    if (t->menu == menu) return;
+    touch_ui_reset(t);
+    t->menu = menu, t->hidden = false;
+    touch_ui_relayout(t);
+}
+bool touch_ui_menu(const TouchUi *t) { return t->menu; }
 TouchPrefs *touch_ui_prefs(TouchUi *t) { return &t->prefs; }
 TouchSkin *touch_ui_skin(TouchUi *t) { return &t->skin; }
 
@@ -93,12 +100,50 @@ static void put(TouchUi *t, int id, int kind, int shape, float x, float y, float
     c->mask = mask, c->label = label, c->glyph = glyph, c->accent = accent;
 }
 
+// The menu's buttons: the d-pad and the face buttons for moving and changing values, the shoulders for the pages, Plus and
+// Minus. Fixed places (the editor's offsets and sizes are for the hunt), mirrored for a left-handed player.
+static const int menu_ids[] = {TID_DUP, TID_DDOWN, TID_DLEFT, TID_DRIGHT, TID_A, TID_B, TID_X, TID_Y, TID_L, TID_R, TID_PLUS, TID_MINUS};
+
+static void layout_menu(TouchUi *t) {
+    float s = t->skin.size, W = t->w / t->u;
+    int shape = t->skin.shape;
+    float ox[TID_COUNT], oy[TID_COUNT], sc[TID_COUNT];
+    memcpy(ox, t->prefs.ox, sizeof ox), memcpy(oy, t->prefs.oy, sizeof oy), memcpy(sc, t->prefs.sc, sizeof sc);
+    for (int i = 0; i < TID_COUNT; i++) t->prefs.ox[i] = t->prefs.oy[i] = 0.0f, t->prefs.sc[i] = 1.0f;
+    float dd = 10.5f * s, dpx = 3.0f + 15.5f * s, dpy = 97.0f - 15.5f * s, bs = 10.0f * s;
+    put(t, TID_DUP, TK_BUTTON, TSH_CIRCLE, dpx, dpy - dd, bs, bs, SB(SB_UP), NULL, TG_UP, false);
+    put(t, TID_DDOWN, TK_BUTTON, TSH_CIRCLE, dpx, dpy + dd, bs, bs, SB(SB_DOWN), NULL, TG_DOWN, false);
+    put(t, TID_DLEFT, TK_BUTTON, TSH_CIRCLE, dpx - dd, dpy, bs, bs, SB(SB_LEFT), NULL, TG_LEFT, false);
+    put(t, TID_DRIGHT, TK_BUTTON, TSH_CIRCLE, dpx + dd, dpy, bs, bs, SB(SB_RIGHT), NULL, TG_RIGHT, false);
+    float fd = 11.5f * s, fs = 12.0f * s, fx = W - 3.0f - 17.5f * s, fy = 97.0f - 17.5f * s;
+    put(t, TID_X, TK_BUTTON, shape, fx, fy - fd, fs, fs, SB(SB_X), "X", TG_NONE, true);
+    put(t, TID_A, TK_BUTTON, shape, fx + fd, fy, fs, fs, SB(SB_A), "A", TG_NONE, true);
+    put(t, TID_B, TK_BUTTON, shape, fx, fy + fd, fs, fs, SB(SB_B), "B", TG_NONE, false);
+    put(t, TID_Y, TK_BUTTON, shape, fx - fd, fy, fs, fs, SB(SB_Y), "Y", TG_NONE, false);
+    put(t, TID_L, TK_BUTTON, TSH_PILL, dpx, dpy - 15.5f * s - 7.0f * s, 15.0f * s, 9.5f * s, SB(SB_L), "L", TG_NONE, false);
+    put(t, TID_R, TK_BUTTON, TSH_PILL, fx, fy - 17.5f * s - 7.0f * s, 15.0f * s, 9.5f * s, SB(SB_R), "R", TG_NONE, false);
+    put(t, TID_MINUS, TK_BUTTON, TSH_CIRCLE, W / 2 - 9.0f, 93.0f, 8.0f * s, 8.0f * s, SB(SB_MINUS), NULL, TG_MINUS, false);
+    put(t, TID_PLUS, TK_BUTTON, TSH_CIRCLE, W / 2 + 9.0f, 93.0f, 8.0f * s, 8.0f * s, SB(SB_PLUS), NULL, TG_PLUS, false);
+    memcpy(t->prefs.ox, ox, sizeof ox), memcpy(t->prefs.oy, oy, sizeof oy), memcpy(t->prefs.sc, sc, sizeof sc);
+    t->scx = t->scy = t->cx = t->cy = -1000.0f;  // (no stick)
+    t->sR = 1.0f, t->hx = t->hy = -1000.0f, t->hr = 1.0f;
+    t->nvis = 0;
+    memset(t->shown, 0, sizeof t->shown);
+    for (unsigned i = 0; i < sizeof menu_ids / sizeof *menu_ids; i++) t->shown[menu_ids[i]] = true;
+    for (int i = 0; i < TID_COUNT; i++)
+        if (t->shown[i]) t->vis[t->nvis++] = &t->ctl[i];
+}
+
 void touch_ui_relayout(TouchUi *t) {
     float u = t->h / 100.0f, W = t->w / u, s = t->skin.size;
     t->u = u;
     int shape = t->skin.shape;
     float d, pvx, pvy;
     memset(t->ctl, 0, sizeof t->ctl);
+    if (t->menu) {
+        layout_menu(t);
+        return;
+    }
 
     float scx = 26.0f, scy = 73.0f;
     put(t, TID_STICK, TK_STICK, TSH_CIRCLE, scx, scy, 30.0f * s, 30.0f * s, 0, NULL, TG_NONE, false);
@@ -272,7 +317,7 @@ bool touch_ui_finger(TouchUi *t, int ev, int64_t id, float nx, float ny, uint64_
         if (f) f->used = false;  // (a down for a finger we still hold: the up was lost)
         for (int i = 0; i < MAX_FINGERS && !f; i++)
             if (!t->f[i].used) f = &t->f[i];
-        if (!f) return true;
+        if (!f) return !t->menu;
         memset(f, 0, sizeof *f);
         f->used = true, f->id = id, f->x = f->sx = f->lx = x, f->y = f->sy = f->ly = y, f->t0 = now;
         f->first = f->cur = -1;
@@ -281,12 +326,16 @@ bool touch_ui_finger(TouchUi *t, int ev, int64_t id, float nx, float ny, uint64_
             return true;
         }
         int c = hit_button(t, x, y);
+        if (t->menu && c < 0) {  // (the menu's own pointer, the finger as a mouse, takes it)
+            f->used = false;
+            return false;
+        }
         if (c >= 0) {
             const TouchCtl *k = &t->ctl[c];
             f->role = ROLE_BUTTON, f->first = f->cur = c;
             if (k->kind == TK_GEAR) t->open_settings = true;
             else if (k->kind == TK_ITEM) t->item_steps += k->glyph == TG_LEFT ? -1 : 1;
-            if (t->prefs.hold & (1u << c)) t->latched[c] = !t->latched[c];
+            if (!t->menu && (t->prefs.hold & (1u << c))) t->latched[c] = !t->latched[c];
             cancel_lock_on_attack(t, k->mask);
             press_haptic(t);
         } else if (!stick_finger(t) && (in_stick_zone(t, x, y) || in_float_zone(t, x, y))) {
@@ -304,7 +353,7 @@ bool touch_ui_finger(TouchUi *t, int ev, int64_t id, float nx, float ny, uint64_
         }
         return true;
     }
-    if (!f) return t->prefs.enabled;
+    if (!f) return t->prefs.enabled && !t->menu;
     if (ev == TEV_MOVE) {
         f->x = x, f->y = y;
         if (!f->moved && hypotf(x - f->sx, y - f->sy) > 1.8f * t->u) f->moved = true;
@@ -362,7 +411,7 @@ void touch_ui_poll(TouchUi *t, uint64_t now, TouchOut *o) {
     for (int i = 0; i < MAX_FINGERS; i++) {  // a finger held still on empty ground: hide, or bring back, the controls
         Finger *f = &t->f[i];
         if (!f->used || f->fired || f->moved || (f->role != ROLE_CAMERA && f->role != ROLE_NONE)) continue;
-        if (t->prefs.long_hide && now - f->t0 >= LONG_PRESS_NS) {
+        if (!t->menu && t->prefs.long_hide && now - f->t0 >= LONG_PRESS_NS) {
             f->fired = true;
             bool was_hidden = t->hidden;
             t->hidden = !t->hidden;
@@ -384,7 +433,7 @@ void touch_ui_poll(TouchUi *t, uint64_t now, TouchOut *o) {
             if (f->cur >= 0) now_down[f->cur] = true;
         }
         for (int i = 0; i < TID_COUNT; i++)
-            if (t->prefs.hold & (1u << i)) now_down[i] = t->latched[i];  // (a held button: only the latch)
+            if (!t->menu && (t->prefs.hold & (1u << i))) now_down[i] = t->latched[i];  // (a held button: only the latch)
     }
     for (int i = 0; i < TID_COUNT; i++) {
         if (now_down[i] && !t->was[i] && t->ctl[i].kind == TK_BUTTON) cancel_lock_on_attack(t, t->ctl[i].mask);
@@ -539,7 +588,7 @@ static void paint_stick(const TouchUi *t, const TouchPainter *p) {
 }
 
 static void paint_all(const TouchUi *t, const TouchPainter *p) {
-    if (t->shown[TID_STICK]) paint_stick(t, p);
+    if (t->shown[TID_STICK] && !t->menu) paint_stick(t, p);
     for (int i = 0; i < t->nvis; i++)
         if (t->vis[i]->kind != TK_STICK) paint_button(t, p, t->vis[i]);
 }

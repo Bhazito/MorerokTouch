@@ -20,7 +20,10 @@ static SDL_Mutex *g_lock;
 static TouchUi *g_ui;
 static bool g_tried;
 static bool g_touch_last;    // the touch screen was the last thing used
-static bool g_blocked;       // a menu or text entry has the input (the last update's)
+static bool g_blocked;       // a game menu's pointer or a text entry has the input (the last update's)
+static bool g_menu;          // the settings menu is open: the controls are its few buttons
+static int g_ctl_fingers;    // fingers down on a control (the settings menu: their touch-mouse is not a click)
+static uint64_t g_ctl_ns;    // when a control's finger last came or went
 static bool g_visible;       // what the last update decided (paint reads it)
 static char g_path[1024];
 static uint64_t g_last_ns;
@@ -78,8 +81,6 @@ static void buzz(int presses) {
 #endif
 }
 
-static bool in_play(void) { return !g_blocked && !overlay_menu_open(); }
-
 bool touch_hook_event(const SDL_Event *e) {
     init_once();
     if (!g_ui) return false;
@@ -102,6 +103,8 @@ bool touch_hook_event(const SDL_Event *e) {
         touch_glue_lock();
         bool mine = touch_ui_active(g_ui);
         touch_glue_unlock();
+        // (in the settings menu only a finger on a button is the controls': the rest is the menu's pointer)
+        if (mine && g_menu) mine = g_ctl_fingers > 0 || plat_now_ns() - g_ctl_ns < 150000000ull;
         return mine;
     }
     case SDL_EVENT_FINGER_DOWN:
@@ -116,6 +119,11 @@ bool touch_hook_event(const SDL_Event *e) {
         touch_glue_lock();
         bool mine = touch_ui_finger(g_ui, ev, (int64_t)e->tfinger.fingerID, e->tfinger.x, e->tfinger.y, plat_now_ns());
         touch_glue_unlock();
+        if (mine && g_menu) {
+            if (ev == TEV_DOWN) g_ctl_fingers++;
+            else if ((ev == TEV_UP || ev == TEV_CANCEL) && g_ctl_fingers > 0) g_ctl_fingers--;
+            g_ctl_ns = plat_now_ns();
+        }
         return mine;
     }
     default: return false;
@@ -136,7 +144,13 @@ void touch_hook_update(bool blocked, uint64_t *b, int *lx, int *ly, int *rx, int
     bool gear = false;
     touch_glue_lock();
     const TouchPrefs *p = touch_ui_prefs(g_ui);
-    bool want = p->enabled && (!p->enabled_auto || g_touch_last) && in_play();
+    // The settings menu keeps a few of the buttons (the d-pad, A B X Y, L R, Plus Minus) to move in it and change values. Not
+    // while the Touch controls window is open: it is the menu's own, with the hunt's layout shown behind for editing.
+    bool menu = overlay_menu_open() && !touch_imgui_is_open();
+    bool want = p->enabled && (!p->enabled_auto || g_touch_last) && !g_blocked && (menu || !overlay_menu_open());
+    if (menu != g_menu) g_ctl_fingers = 0;
+    g_menu = menu;
+    touch_ui_set_menu(g_ui, menu);
     touch_ui_set_active(g_ui, want);
     g_visible = want;
     touch_ui_poll(g_ui, now, &o);
