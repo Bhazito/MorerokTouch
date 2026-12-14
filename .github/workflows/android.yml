@@ -1,0 +1,97 @@
+# Builds the Android APK of this fork without the game's files.
+#
+# The runtime (libmain.so, with the touch controls) is compiled here. The recompiled game code (libmhgugame.so) is
+# taken from morerokk's latest release APK: it only fits when the sources that decide it are the same in this branch,
+# which the "same game library" step checks. If that fails, merge upstream first (tools/sync-upstream.sh).
+#
+# Run it from the Actions tab (Run workflow); it also runs on every push to master.
+#
+# The APK is signed with a key made on the first run and kept in the Actions cache, so later builds update the earlier
+# ones. It uses its own package name: it installs next to morerokk's app, with its own folder (game files again, or
+# "Use where they are").
+name: Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [master, main]
+    paths-ignore: ['docs/**', '*.md']
+
+env:
+  APP_ID: io.github.bhazito.mhgurecomp.touch
+  UPSTREAM: morerokk/MHGURecomp
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Upstream tags, for the version
+        run: git fetch --tags --force "https://github.com/${UPSTREAM}.git" || true
+
+      - name: Tools
+        run: |
+          set -e
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build python3 curl make unzip
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" || true
+          echo "NDK=${ANDROID_NDK_LATEST_HOME:-$(ls -d $ANDROID_HOME/ndk/* | tail -1)}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+
+      - name: Upstream's latest release APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          mkdir -p official
+          tag=$(gh release view -R "$UPSTREAM" --json tagName -q .tagName)
+          echo "UPSTREAM_TAG=$tag" >> "$GITHUB_ENV"
+          gh release download "$tag" -R "$UPSTREAM" -p 'Android-MHGURecomp.*.apk' -D official
+          ls -l official
+
+      - name: Same game library
+        run: |
+          set -e
+          id_of() { (cd "$1" && make -pnq PLATFORM=android ABI=arm64-v8a NDK="$NDK" ANDROID_SDK="$ANDROID_SDK" JDK="$JAVA_HOME" 2>/dev/null | sed -n 's/^GAMELIB_ID := //p' | head -1); }
+          git worktree add ../upstream-tag "$UPSTREAM_TAG" 2>/dev/null || git worktree add ../upstream-tag "refs/tags/$UPSTREAM_TAG"
+          mine=$(id_of .); theirs=$(id_of ../upstream-tag)
+          echo "this branch: $mine, upstream $UPSTREAM_TAG: $theirs"
+          if [ -z "$mine" ] || [ "$mine" != "$theirs" ]; then
+            echo "::error::The game library of upstream's latest release ($UPSTREAM_TAG) does not fit this branch. Merge that release first: tools/sync-upstream.sh $UPSTREAM_TAG"
+            exit 1
+          fi
+
+      - name: Put upstream's game library in place
+        run: |
+          set -e
+          mkdir -p build-android/lib/arm64-v8a
+          unzip -j official/Android-MHGURecomp.*.apk lib/arm64-v8a/libmhgugame.so -d build-android/lib/arm64-v8a
+          ls -l build-android/lib/arm64-v8a
+
+      - name: Signing key
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: android-signing-key-v1
+
+      - name: Build
+        run: |
+          make PLATFORM=android ABI=arm64-v8a -j"$(nproc)" apk \
+            NDK="$NDK" ANDROID_SDK="$ANDROID_SDK" JDK="$JAVA_HOME" APP_ID="$APP_ID"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MorerokTouch-apk
+          path: build-android/mhgurecomp.apk
+          if-no-files-found: error
