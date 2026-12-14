@@ -80,6 +80,30 @@ jobs:
           # (make has a rule for this file, built from the game's generated sources, which are not here: newer than any
           # object it could be compared with, it is left alone)
           touch -d '+1 day' build-android/lib/arm64-v8a/libmhgugame.so
+
+      - name: The id that library carries
+        run: |
+          set -e
+          # The runtime refuses a game library whose GAMELIB_ID differs from its own. The id hashes the translator's
+          # sources: morerokk's Windows build hashes them with CRLF line ends, this runner with LF. Same sources, so
+          # the runtime is built with the id the library carries.
+          so=build-android/lib/arm64-v8a/libmhgugame.so
+          id_of() { (cd "$1" && make -pnq PLATFORM=android ABI=arm64-v8a NDK="$NDK" ANDROID_SDK="$ANDROID_SDK" JDK="$JAVA_HOME" 2>/dev/null | sed -n 's/^GAMELIB_ID := //p' | head -1); }
+          lf=$(id_of .)
+          rm -rf ../crlf && mkdir ../crlf && tar --exclude=.git --exclude=build-android -cf - . | tar -xf - -C ../crlf
+          for f in tools/gen.py tools/lifter.py tools/neon.py tools/nso.py tools/gamelib_entry.c runtime/hle/hle_symbols.txt runtime/cpu.h runtime/vfp.h runtime/neon_rt.h runtime/gamelib.h; do
+            sed -i 's/\r$//; s/$/\r/' "../crlf/$f"
+          done
+          crlf=$(id_of ../crlf)
+          echo "LF: $lf, CRLF: $crlf"
+          if grep -aq "$lf" "$so"; then echo "the library carries the LF id"; found="$lf"
+          elif grep -aq "$crlf" "$so"; then echo "the library carries the CRLF id"; found="$crlf"
+          else
+            echo "::error::the library carries neither id. 16-hex strings in it:"
+            grep -a -o -E '\b[0-9a-f]{16}\b' "$so" | sort -u | head -20
+            exit 1
+          fi
+          echo "GAMELIB_ID_OVERRIDE=$found" >> "$GITHUB_ENV"
           ls -l build-android/lib/arm64-v8a
 
       - name: Signing key
@@ -98,7 +122,7 @@ jobs:
           test -d "$bt" || { echo "::error::build-tools;35.0.0 is not installed"; exit 1; }
           make PLATFORM=android ABI=arm64-v8a -j"$(nproc)" apk \
             NDK="$NDK" ANDROID_SDK="$ANDROID_SDK" JDK="$JAVA_HOME" APP_ID="$APP_ID" \
-            ANDROID_JAR="$jar" BUILD_TOOLS="$bt"
+            ANDROID_JAR="$jar" BUILD_TOOLS="$bt" GAMELIB_ID="$GAMELIB_ID_OVERRIDE"
           "$bt/aapt2" dump badging build-android/mhgurecomp.apk | grep -E "^(package|sdkVersion|targetSdkVersion)"
 
       - uses: actions/upload-artifact@v4
